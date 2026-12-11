@@ -11,8 +11,9 @@
   <meta name="apple-mobile-web-app-title" content="Battleship" />
   <title>Arcade Battleship</title>
 
-  <!-- Inline SVG App Icon -->
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='108' fill='%23071321'/%3E%3Ccircle cx='256' cy='256' r='164' fill='none' stroke='%2338bdf8' stroke-opacity='0.3' stroke-width='12'/%3E%3Ccircle cx='256' cy='256' r='96' fill='none' stroke='%2338bdf8' stroke-opacity='0.55' stroke-width='10'/%3E%3Cpath d='M120 310h272l-36 68H156l-36-68z' fill='%232dd4bf'/%3E%3Crect x='204' y='236' width='104' height='56' rx='10' fill='%2338bdf8'/%3E%3Ccircle cx='356' cy='156' r='22' fill='%23fbbf24'/%3E%3C/svg%3E" />
+  <!-- Favicon + Apple Touch Icon populated from generated PNG canvas -->
+  <link rel="icon" type="image/png" id="faviconPng" />
+  <link rel="apple-touch-icon" id="appleTouchIcon" />
 
   <!-- Manifest placeholder populated dynamically to bind exact start_url/scope -->
   <link rel="manifest" id="pwaManifest" />
@@ -548,20 +549,75 @@
     </div>
   </div>
 
-  <!-- PWA Bootstrap: Inline Manifest + Inline Service Worker + Install Prompt -->
+  <!-- PWA Bootstrap: Canvas PNG Icons + Inline Manifest + Inline Service Worker + Install Prompt -->
   <script>
-    (function setupPWA() {
-      const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-        <rect width="512" height="512" rx="108" fill="#071321"/>
-        <circle cx="256" cy="256" r="164" fill="none" stroke="#38bdf8" stroke-opacity="0.3" stroke-width="12"/>
-        <circle cx="256" cy="256" r="96" fill="none" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="10"/>
-        <path d="M120 310h272l-36 68H156l-36-68z" fill="#2dd4bf"/>
-        <rect x="204" y="236" width="104" height="56" rx="10" fill="#38bdf8"/>
-        <circle cx="356" cy="156" r="22" fill="#fbbf24"/>
-      </svg>`;
-      const iconDataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconSvg);
+    function generatePngIcon(size) {
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
 
-      // 1. Inject inline Web App Manifest
+      const s = size / 512;
+      ctx.save();
+      ctx.scale(s, s);
+
+      // Rounded dark navy background
+      const radius = 108;
+      ctx.fillStyle = "#071321";
+      ctx.beginPath();
+      ctx.roundRect(0, 0, 512, 512, radius);
+      ctx.fill();
+
+      // Radar rings
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.3)";
+      ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(256, 256, 164, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(256, 256, 96, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Ship bridge/superstructure
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.roundRect(204, 236, 104, 56, 10);
+      ctx.fill();
+
+      // Ship hull
+      ctx.fillStyle = "#2dd4bf";
+      ctx.beginPath();
+      ctx.moveTo(120, 310);
+      ctx.lineTo(392, 310);
+      ctx.lineTo(356, 378);
+      ctx.lineTo(156, 378);
+      ctx.closePath();
+      ctx.fill();
+
+      // Target beacon
+      ctx.fillStyle = "#fbbf24";
+      ctx.beginPath();
+      ctx.arc(356, 156, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+      return canvas.toDataURL("image/png");
+    }
+
+    (function setupPWA() {
+      const icon192 = generatePngIcon(192);
+      const icon512 = generatePngIcon(512);
+
+      const favicon = document.getElementById("faviconPng");
+      if (favicon) favicon.href = icon192;
+
+      const appleIcon = document.getElementById("appleTouchIcon");
+      if (appleIcon) appleIcon.href = icon192;
+
+      // 1. Inject inline Web App Manifest with 192x192 and 512x512 PNG icons
       const baseUrl = window.location.href.split("#")[0];
       const manifest = {
         name: "Arcade Battleship",
@@ -574,8 +630,8 @@
         background_color: "#071321",
         theme_color: "#071321",
         icons: [
-          { src: iconDataUrl, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
-          { src: iconDataUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
+          { src: icon192, sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: icon512, sizes: "512x512", type: "image/png", purpose: "any" }
         ]
       };
 
@@ -665,7 +721,6 @@
       { id: "destroyer", name: "Destroyer", size: 2, code: "DD2" }
     ];
 
-    // Simple Web Audio arcade synthesizer
     const sfx = (() => {
       let ctx = null;
       let enabled = true;
