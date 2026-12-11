@@ -15,7 +15,7 @@
   <link rel="icon" type="image/png" id="faviconPng" />
   <link rel="apple-touch-icon" id="appleTouchIcon" />
 
-  <!-- Manifest placeholder populated dynamically to bind exact start_url/scope -->
+  <!-- Manifest placeholder populated dynamically -->
   <link rel="manifest" id="pwaManifest" />
 
   <style>
@@ -551,6 +551,20 @@
 
   <!-- PWA Bootstrap: Canvas PNG Icons + Inline Manifest + Inline Service Worker + Install Prompt -->
   <script>
+    function drawRoundedRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
     function generatePngIcon(size) {
       const canvas = document.createElement("canvas");
       canvas.width = size;
@@ -561,11 +575,9 @@
       ctx.save();
       ctx.scale(s, s);
 
-      // Rounded dark navy background
-      const radius = 108;
+      // Dark navy background
       ctx.fillStyle = "#071321";
-      ctx.beginPath();
-      ctx.roundRect(0, 0, 512, 512, radius);
+      drawRoundedRect(ctx, 0, 0, 512, 512, 108);
       ctx.fill();
 
       // Radar rings
@@ -583,8 +595,7 @@
 
       // Ship bridge/superstructure
       ctx.fillStyle = "#38bdf8";
-      ctx.beginPath();
-      ctx.roundRect(204, 236, 104, 56, 10);
+      drawRoundedRect(ctx, 204, 236, 104, 56, 10);
       ctx.fill();
 
       // Ship hull
