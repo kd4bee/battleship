@@ -717,7 +717,7 @@
 
       if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         const swCode = `
-          const CACHE_NAME = "arcade-battleship-v2";
+          const CACHE_NAME = "arcade-battleship-v3";
           const APP_URL = ${JSON.stringify(baseUrl)};
 
           self.addEventListener("install", (event) => {
@@ -1033,7 +1033,7 @@
 
     function recordEnemyOutcome(r, c, outcome, shipInfo = null) {
       const cell = game.enemyGrid[r][c];
-      if (cell.shot) return { outcome: "already" };
+      if (cell.shot === "hit" || cell.shot === "miss") return { outcome: "already" };
 
       if (outcome === "miss") {
         cell.shot = "miss";
@@ -1113,10 +1113,15 @@
           addLog("⚠️ Not connected to friend.");
           return { outcome: "error" };
         }
+        cell.shot = "pending";
         const reply = await sendPeerRequest({ type: "SHOT", r, c });
-        if (reply.outcome === "already") return { outcome: "already" };
+        if (reply.outcome === "already") {
+          recordEnemyOutcome(r, c, "miss");
+          return { outcome: "already" };
+        }
 
         if (reply.outcome === "miss") {
+          recordEnemyOutcome(r, c, "miss");
           if (!fromAirstrike) game.streak = 0;
           sfx.miss();
           addLog(`💧 Miss at ${coordName(r, c)}.`);
@@ -1140,7 +1145,10 @@
         return { outcome: "miss" };
       }
 
-      return recordEnemyOutcome(r, c, checkShipSunk(game.enemyGrid, game.enemyFleet, cell.shipId) ? "sunk" : "hit",
+      return recordEnemyOutcome(
+        r,
+        c,
+        checkShipSunk(game.enemyGrid, game.enemyFleet, cell.shipId) ? "sunk" : "hit",
         game.enemyFleet.find((s) => s.id === cell.shipId)
       );
     }
