@@ -717,7 +717,7 @@
 
       if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         const swCode = `
-          const CACHE_NAME = "arcade-battleship-v3";
+          const CACHE_NAME = "arcade-battleship-v4";
           const APP_URL = ${JSON.stringify(baseUrl)};
 
           self.addEventListener("install", (event) => {
@@ -1037,11 +1037,12 @@
 
       if (outcome === "miss") {
         cell.shot = "miss";
+        renderAll();
         return { outcome: "miss" };
       }
 
       cell.shot = "hit";
-      cell.shipId = shipInfo ? shipInfo.id : "unknown";
+      cell.shipId = shipInfo?.id || cell.shipId || "unknown";
       game.shotsHit += 1;
       game.streak += 1;
       const pts = 100 + Math.min(game.streak - 1, 5) * 25;
@@ -1052,7 +1053,9 @@
         const enemyShip = game.enemyFleet.find((s) => s.id === shipInfo.id);
         if (enemyShip) {
           enemyShip.sunk = true;
-          enemyShip.cells = shipInfo.cells || [];
+          if (Array.isArray(shipInfo.cells) && shipInfo.cells.length > 0) {
+            enemyShip.cells = shipInfo.cells.map((pt) => ({ r: Number(pt.r), c: Number(pt.c) }));
+          }
           for (const pt of enemyShip.cells) {
             if (game.enemyGrid[pt.r] && game.enemyGrid[pt.r][pt.c]) {
               game.enemyGrid[pt.r][pt.c].shot = "hit";
@@ -1060,15 +1063,18 @@
             }
           }
         }
+        cell.shipId = shipInfo.id;
         game.score += 250;
         game.airstrikes += 1;
         sfx.sunk();
         addLog(`💥 Sunk enemy ${shipInfo.name} (${shipInfo.size}) at ${coordName(r, c)}! +250 pts & +1 Air Strike.`);
+        renderAll();
         return { outcome: "sunk", ship: shipInfo };
       }
 
       sfx.hit();
       addLog(`🎯 Hit at ${coordName(r, c)}! +${pts} pts (Streak ${game.streak}x).`);
+      renderAll();
       return { outcome: "hit" };
     }
 
@@ -1131,6 +1137,7 @@
         const res = recordEnemyOutcome(r, c, reply.outcome, reply.ship || null);
         if (reply.allSunk || allShipsSunk(game.enemyFleet)) {
           game.enemyFleet.forEach((s) => { s.sunk = true; });
+          renderAll();
           return { outcome: "sunk", ship: reply.ship, win: true };
         }
         return res;
@@ -1142,15 +1149,17 @@
         if (!fromAirstrike) game.streak = 0;
         sfx.miss();
         addLog(`💧 Miss at ${coordName(r, c)}.`);
+        renderAll();
         return { outcome: "miss" };
       }
 
-      return recordEnemyOutcome(
-        r,
-        c,
-        checkShipSunk(game.enemyGrid, game.enemyFleet, cell.shipId) ? "sunk" : "hit",
-        game.enemyFleet.find((s) => s.id === cell.shipId)
-      );
+      // Mark as hit first so checkShipSunk sees all cells hit on the final blow
+      cell.shot = "hit";
+      const sunkShip = checkShipSunk(game.enemyGrid, game.enemyFleet, cell.shipId);
+      // Reset cell.shot momentarily so recordEnemyOutcome runs its full scoring/sunk flow cleanly
+      cell.shot = false;
+      const targetShip = sunkShip || game.enemyFleet.find((s) => s.id === cell.shipId);
+      return recordEnemyOutcome(r, c, sunkShip ? "sunk" : "hit", targetShip);
     }
 
     async function useRadarAt(centerR, centerC) {
