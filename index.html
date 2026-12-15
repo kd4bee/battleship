@@ -18,6 +18,9 @@
   <!-- Manifest placeholder populated dynamically -->
   <link rel="manifest" id="pwaManifest" />
 
+  <!-- PeerJS for Peer-to-Peer Multiplayer -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+
   <style>
     :root {
       --bg-deep: #071321;
@@ -72,7 +75,7 @@
       border: 1px solid rgba(56, 189, 248, 0.25);
       border-radius: 12px;
       padding: 12px 16px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
     }
 
@@ -143,6 +146,60 @@
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
+      align-items: center;
+    }
+
+    .mp-bar {
+      width: 100%;
+      max-width: 980px;
+      background: rgba(13, 32, 54, 0.82);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      border-radius: 10px;
+      padding: 9px 14px;
+      margin-bottom: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.83rem;
+    }
+
+    .mp-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .room-input {
+      background: var(--bg-deep);
+      color: var(--text);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-size: 0.82rem;
+      width: 150px;
+      font-family: monospace;
+    }
+
+    .room-badge {
+      font-family: monospace;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: var(--accent);
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-weight: 700;
+    }
+
+    .mp-status {
+      color: var(--text-muted);
+    }
+
+    .mp-status.connected {
+      color: var(--ship-hull);
+      font-weight: 600;
     }
 
     button {
@@ -501,6 +558,21 @@
     </div>
   </header>
 
+  <div class="mp-bar">
+    <div class="mp-controls">
+      <button id="modeAiBtn" class="active-tool">🤖 Solo vs AI</button>
+      <button id="modePeerBtn">🌐 VS Friend (PeerJS)</button>
+      <span id="peerControls" style="display:none; align-items:center; gap:8px; flex-wrap:wrap;">
+        <button id="hostRoomBtn">Host Room</button>
+        <input id="joinCodeInput" class="room-input" type="text" placeholder="Friend's Room ID" maxlength="32" />
+        <button id="joinRoomBtn">Join</button>
+        <span id="roomCodeDisplay" class="room-badge" style="display:none;"></span>
+        <button id="copyRoomBtn" style="display:none;">Copy ID</button>
+      </span>
+    </div>
+    <span id="mpStatusText" class="mp-status">Mode: Solo vs AI</span>
+  </div>
+
   <div class="status-banner" id="statusBanner">
     <span id="statusText">Deploy your fleet on the left grid, then click Start Battle.</span>
     <div class="weapons-bar">
@@ -532,7 +604,7 @@
     <!-- Enemy Board -->
     <section class="board-card">
       <div class="board-header">
-        <h2>Enemy Waters</h2>
+        <h2 id="enemyBoardTitle">Enemy Waters</h2>
         <div class="fleet-pips" id="enemyFleetPips"></div>
       </div>
       <div class="grid-wrap enemy-grid" id="enemyGrid"></div>
@@ -575,12 +647,10 @@
       ctx.save();
       ctx.scale(s, s);
 
-      // Dark navy background
       ctx.fillStyle = "#071321";
       drawRoundedRect(ctx, 0, 0, 512, 512, 108);
       ctx.fill();
 
-      // Radar rings
       ctx.strokeStyle = "rgba(56, 189, 248, 0.3)";
       ctx.lineWidth = 12;
       ctx.beginPath();
@@ -593,12 +663,10 @@
       ctx.arc(256, 256, 96, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Ship bridge/superstructure
       ctx.fillStyle = "#38bdf8";
       drawRoundedRect(ctx, 204, 236, 104, 56, 10);
       ctx.fill();
 
-      // Ship hull
       ctx.fillStyle = "#2dd4bf";
       ctx.beginPath();
       ctx.moveTo(120, 310);
@@ -608,7 +676,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Target beacon
       ctx.fillStyle = "#fbbf24";
       ctx.beginPath();
       ctx.arc(356, 156, 22, 0, Math.PI * 2);
@@ -628,7 +695,6 @@
       const appleIcon = document.getElementById("appleTouchIcon");
       if (appleIcon) appleIcon.href = icon192;
 
-      // 1. Inject inline Web App Manifest with 192x192 and 512x512 PNG icons
       const baseUrl = window.location.href.split("#")[0];
       const manifest = {
         name: "Arcade Battleship",
@@ -649,10 +715,9 @@
       const manifestLink = document.getElementById("pwaManifest");
       manifestLink.href = "data:application/manifest+json;charset=utf-8," + encodeURIComponent(JSON.stringify(manifest));
 
-      // 2. Register inline Service Worker for offline caching (requires HTTPS or localhost)
       if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         const swCode = `
-          const CACHE_NAME = "arcade-battleship-v1";
+          const CACHE_NAME = "arcade-battleship-v2";
           const APP_URL = ${JSON.stringify(baseUrl)};
 
           self.addEventListener("install", (event) => {
@@ -695,7 +760,6 @@
         navigator.serviceWorker.register(swUrl).catch(() => {});
       }
 
-      // 3. Handle Chrome Install Prompt
       let deferredPrompt = null;
       const installBtn = document.getElementById("installBtn");
 
@@ -720,7 +784,7 @@
     })();
   </script>
 
-  <!-- Game Logic -->
+  <!-- Game + PeerJS Logic -->
   <script>
     const GRID_SIZE = 10;
     const COLS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
@@ -803,6 +867,18 @@
 
     let game = null;
 
+    const net = {
+      mode: "ai", // "ai" | "peer"
+      role: null, // "host" | "guest"
+      peer: null,
+      conn: null,
+      connected: false,
+      roomId: "",
+      localReady: false,
+      remoteReady: false,
+      pendingResolve: null
+    };
+
     function createEmptyGrid() {
       return Array.from({ length: GRID_SIZE }, () =>
         Array.from({ length: GRID_SIZE }, () => ({
@@ -875,12 +951,18 @@
       }
     }
 
-    function initGame() {
+    function initGame(preserveLogs = false) {
       const playerGrid = createEmptyGrid();
       const enemyGrid = createEmptyGrid();
       const playerFleet = createFleet();
       const enemyFleet = createFleet();
-      randomizeFleet(enemyGrid, enemyFleet);
+      if (net.mode === "ai") {
+        randomizeFleet(enemyGrid, enemyFleet);
+      }
+
+      net.localReady = false;
+      net.remoteReady = false;
+      net.pendingResolve = null;
 
       game = {
         phase: "deploy",
@@ -899,18 +981,20 @@
         radars: 1,
         airstrikes: 0,
         aiTargets: [],
-        aiLastHits: [],
-        logs: []
+        logs: preserveLogs && game ? [...game.logs] : []
       };
 
       document.getElementById("endModal").classList.remove("open");
-      addLog("Deployment phase: place your ships or click Randomize, then Start Battle.");
+      if (!preserveLogs) {
+        addLog("Deployment phase: place your ships or click Randomize, then Start Battle.");
+      }
       renderAll();
     }
 
     function addLog(msg) {
+      if (!game) return;
       game.logs.unshift(msg);
-      if (game.logs.length > 30) game.logs.pop();
+      if (game.logs.length > 35) game.logs.pop();
       const box = document.getElementById("logBox");
       box.innerHTML = game.logs.map((l) => `<div class="log-entry">${l}</div>`).join("");
     }
@@ -947,122 +1031,238 @@
       }
     }
 
-    function fireAtEnemyCell(r, c, fromAirstrike = false) {
+    function recordEnemyOutcome(r, c, outcome, shipInfo = null) {
       const cell = game.enemyGrid[r][c];
       if (cell.shot) return { outcome: "already" };
 
+      if (outcome === "miss") {
+        cell.shot = "miss";
+        return { outcome: "miss" };
+      }
+
+      cell.shot = "hit";
+      cell.shipId = shipInfo ? shipInfo.id : "unknown";
+      game.shotsHit += 1;
+      game.streak += 1;
+      const pts = 100 + Math.min(game.streak - 1, 5) * 25;
+      game.score += pts;
+      awardPowerupsOnStreak();
+
+      if (outcome === "sunk" && shipInfo) {
+        const enemyShip = game.enemyFleet.find((s) => s.id === shipInfo.id);
+        if (enemyShip) {
+          enemyShip.sunk = true;
+          enemyShip.cells = shipInfo.cells || [];
+          for (const pt of enemyShip.cells) {
+            if (game.enemyGrid[pt.r] && game.enemyGrid[pt.r][pt.c]) {
+              game.enemyGrid[pt.r][pt.c].shot = "hit";
+              game.enemyGrid[pt.r][pt.c].shipId = shipInfo.id;
+            }
+          }
+        }
+        game.score += 250;
+        game.airstrikes += 1;
+        sfx.sunk();
+        addLog(`💥 Sunk enemy ${shipInfo.name} (${shipInfo.size}) at ${coordName(r, c)}! +250 pts & +1 Air Strike.`);
+        return { outcome: "sunk", ship: shipInfo };
+      }
+
+      sfx.hit();
+      addLog(`🎯 Hit at ${coordName(r, c)}! +${pts} pts (Streak ${game.streak}x).`);
+      return { outcome: "hit" };
+    }
+
+    function resolveShotOnMyGrid(r, c) {
+      const cell = game.playerGrid[r][c];
+      if (cell.shot) return { outcome: "already", r, c };
+
       cell.shot = cell.shipId ? "hit" : "miss";
+      if (!cell.shipId) {
+        return { outcome: "miss", r, c };
+      }
+
+      const sunkShip = checkShipSunk(game.playerGrid, game.playerFleet, cell.shipId);
+      if (sunkShip) {
+        return {
+          outcome: "sunk",
+          r,
+          c,
+          ship: {
+            id: sunkShip.id,
+            name: sunkShip.name,
+            size: sunkShip.size,
+            cells: sunkShip.cells
+          },
+          allSunk: allShipsSunk(game.playerFleet)
+        };
+      }
+
+      return { outcome: "hit", r, c };
+    }
+
+    async function fireAtEnemyCell(r, c, fromAirstrike = false) {
+      const cell = game.enemyGrid[r][c];
+      if (cell.shot) return { outcome: "already" };
+
       if (!fromAirstrike) {
         game.shotsFired += 1;
       }
 
-      if (cell.shipId) {
-        game.shotsHit += 1;
-        game.streak += 1;
-        const pts = 100 + Math.min(game.streak - 1, 5) * 25;
-        game.score += pts;
-        awardPowerupsOnStreak();
+      if (net.mode === "peer") {
+        if (!net.conn || !net.connected) {
+          addLog("⚠️ Not connected to friend.");
+          return { outcome: "error" };
+        }
+        const reply = await sendPeerRequest({ type: "SHOT", r, c });
+        if (reply.outcome === "already") return { outcome: "already" };
 
-        const sunkShip = checkShipSunk(game.enemyGrid, game.enemyFleet, cell.shipId);
-        if (sunkShip) {
-          game.score += 250;
-          game.airstrikes += 1;
-          sfx.sunk();
-          addLog(`💥 Sunk enemy ${sunkShip.name} (${sunkShip.size}) at ${coordName(r, c)}! +250 pts & +1 Air Strike.`);
-          return { outcome: "sunk", ship: sunkShip };
-        } else {
-          sfx.hit();
-          addLog(`🎯 Hit at ${coordName(r, c)}! +${pts} pts (Streak ${game.streak}x).`);
-          return { outcome: "hit" };
+        if (reply.outcome === "miss") {
+          if (!fromAirstrike) game.streak = 0;
+          sfx.miss();
+          addLog(`💧 Miss at ${coordName(r, c)}.`);
+          return { outcome: "miss" };
         }
-      } else {
-        if (!fromAirstrike) {
-          game.streak = 0;
+
+        const res = recordEnemyOutcome(r, c, reply.outcome, reply.ship || null);
+        if (reply.allSunk || allShipsSunk(game.enemyFleet)) {
+          game.enemyFleet.forEach((s) => { s.sunk = true; });
+          return { outcome: "sunk", ship: reply.ship, win: true };
         }
+        return res;
+      }
+
+      // Solo vs AI local resolution
+      if (!cell.shipId) {
+        cell.shot = "miss";
+        if (!fromAirstrike) game.streak = 0;
         sfx.miss();
         addLog(`💧 Miss at ${coordName(r, c)}.`);
         return { outcome: "miss" };
       }
+
+      return recordEnemyOutcome(r, c, checkShipSunk(game.enemyGrid, game.enemyFleet, cell.shipId) ? "sunk" : "hit",
+        game.enemyFleet.find((s) => s.id === cell.shipId)
+      );
     }
 
-    function useRadarAt(centerR, centerC) {
+    async function useRadarAt(centerR, centerC) {
       if (game.radars <= 0) return;
       game.radars -= 1;
       game.activeWeapon = null;
       sfx.powerup();
 
-      let detected = 0;
+      const coords = [];
       for (let dr = -1; dr <= 1; dr++) {
         for (let dc = -1; dc <= 1; dc++) {
           const r = centerR + dr;
           const c = centerC + dc;
           if (r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE) {
             game.enemyGrid[r][c].scanned = true;
-            if (game.enemyGrid[r][c].shipId && !game.enemyGrid[r][c].shot) {
-              detected++;
-            }
+            coords.push({ r, c });
           }
         }
       }
+
+      let detected = 0;
+      if (net.mode === "peer" && net.conn && net.connected) {
+        const reply = await sendPeerRequest({ type: "RADAR", coords });
+        detected = reply.detected || 0;
+        for (const p of reply.shipCells || []) {
+          if (game.enemyGrid[p.r] && game.enemyGrid[p.r][p.c] && !game.enemyGrid[p.r][p.c].shot) {
+            game.enemyGrid[p.r][p.c].scannedHasShip = true;
+          }
+        }
+      } else {
+        for (const { r, c } of coords) {
+          if (game.enemyGrid[r][c].shipId && !game.enemyGrid[r][c].shot) {
+            detected++;
+          }
+        }
+      }
+
       addLog(`📡 Radar Sweep around ${coordName(centerR, centerC)}: ${detected} hidden ship cell(s) detected.`);
       renderAll();
     }
 
-    function useAirStrikeAt(r, c) {
+    async function useAirStrikeAt(r, c) {
       if (game.airstrikes <= 0) return;
       game.airstrikes -= 1;
       const axis = game.airstrikeAxis;
       game.activeWeapon = null;
 
       let hitsInStrike = 0;
+      let won = false;
+
       if (axis === "row") {
         for (let col = 0; col < GRID_SIZE; col++) {
-          const res = fireAtEnemyCell(r, col, true);
+          if (game.enemyGrid[r][col].shot) continue;
+          const res = await fireAtEnemyCell(r, col, true);
           if (res.outcome === "hit" || res.outcome === "sunk") hitsInStrike++;
+          if (res.win || allShipsSunk(game.enemyFleet)) {
+            won = true;
+            break;
+          }
         }
         addLog(`✈️ Air Strike across Row ${r + 1}: scored ${hitsInStrike} hit(s)!`);
       } else {
         for (let row = 0; row < GRID_SIZE; row++) {
-          const res = fireAtEnemyCell(row, c, true);
+          if (game.enemyGrid[row][c].shot) continue;
+          const res = await fireAtEnemyCell(row, c, true);
           if (res.outcome === "hit" || res.outcome === "sunk") hitsInStrike++;
+          if (res.win || allShipsSunk(game.enemyFleet)) {
+            won = true;
+            break;
+          }
         }
         addLog(`✈️ Air Strike down Column ${COLS[c]}: scored ${hitsInStrike} hit(s)!`);
       }
 
-      if (allShipsSunk(game.enemyFleet)) {
+      if (won || allShipsSunk(game.enemyFleet)) {
         endGame(true);
         return;
       }
 
-      game.phase = "aiTurn";
-      renderAll();
-      setTimeout(runAiTurn, 520);
+      if (net.mode === "peer") {
+        game.phase = "waitingTurn";
+        sendPeerMessage({ type: "END_TURN" });
+        renderAll();
+      } else {
+        game.phase = "aiTurn";
+        renderAll();
+        setTimeout(runAiTurn, 520);
+      }
     }
 
-    function handleEnemyCellClick(r, c) {
+    async function handleEnemyCellClick(r, c) {
       if (game.phase !== "playerTurn") return;
 
       if (game.activeWeapon === "radar") {
-        useRadarAt(r, c);
+        await useRadarAt(r, c);
         return;
       }
 
       if (game.activeWeapon === "airstrike") {
-        useAirStrikeAt(r, c);
+        await useAirStrikeAt(r, c);
         return;
       }
 
-      const res = fireAtEnemyCell(r, c, false);
-      if (res.outcome === "already") return;
+      const res = await fireAtEnemyCell(r, c, false);
+      if (res.outcome === "already" || res.outcome === "error") return;
 
-      if (allShipsSunk(game.enemyFleet)) {
+      if (res.win || allShipsSunk(game.enemyFleet)) {
         endGame(true);
         return;
       }
 
-      game.phase = "aiTurn";
-      renderAll();
-      setTimeout(runAiTurn, 480);
+      if (net.mode === "peer") {
+        game.phase = "waitingTurn";
+        sendPeerMessage({ type: "END_TURN" });
+        renderAll();
+      } else {
+        game.phase = "aiTurn";
+        renderAll();
+        setTimeout(runAiTurn, 480);
+      }
     }
 
     function enqueueAdjacentTargets(r, c) {
@@ -1106,16 +1306,13 @@
         target = openCells[Math.floor(Math.random() * openCells.length)];
       }
 
-      const cell = game.playerGrid[target.r][target.c];
-      cell.shot = cell.shipId ? "hit" : "miss";
-
-      if (cell.shipId) {
+      const res = resolveShotOnMyGrid(target.r, target.c);
+      if (res.outcome === "hit" || res.outcome === "sunk") {
         sfx.hit();
         enqueueAdjacentTargets(target.r, target.c);
-        const sunkShip = checkShipSunk(game.playerGrid, game.playerFleet, cell.shipId);
-        if (sunkShip) {
+        if (res.outcome === "sunk") {
           sfx.sunk();
-          addLog(`🚨 Enemy sank your ${sunkShip.name} at ${coordName(target.r, target.c)}!`);
+          addLog(`🚨 Enemy sank your ${res.ship.name} at ${coordName(target.r, target.c)}!`);
         } else {
           addLog(`⚠️ Enemy hit your ship at ${coordName(target.r, target.c)}!`);
         }
@@ -1150,7 +1347,7 @@
       } else {
         sfx.lose();
         title.textContent = "💀 Fleet Lost";
-        summary.textContent = `The enemy sank your fleet. Final score: ${game.score} pts (${acc}% accuracy).`;
+        summary.textContent = `Your fleet was sunk. Final score: ${game.score} pts (${acc}% accuracy).`;
       }
       modal.classList.add("open");
     }
@@ -1279,7 +1476,7 @@
           }
           if (cellData.scanned) {
             el.classList.add("scanned");
-            if (cellData.shipId && !cellData.shot) {
+            if (!cellData.shot && (cellData.shipId || cellData.scannedHasShip)) {
               el.classList.add("scanned-ship");
             }
           }
@@ -1299,12 +1496,51 @@
         .join("");
     }
 
+    function renderMultiplayerUI() {
+      const modeAiBtn = document.getElementById("modeAiBtn");
+      const modePeerBtn = document.getElementById("modePeerBtn");
+      const peerControls = document.getElementById("peerControls");
+      const roomBadge = document.getElementById("roomCodeDisplay");
+      const copyBtn = document.getElementById("copyRoomBtn");
+      const mpStatus = document.getElementById("mpStatusText");
+      const enemyTitle = document.getElementById("enemyBoardTitle");
+
+      modeAiBtn.classList.toggle("active-tool", net.mode === "ai");
+      modePeerBtn.classList.toggle("active-tool", net.mode === "peer");
+      peerControls.style.display = net.mode === "peer" ? "inline-flex" : "none";
+      enemyTitle.textContent = net.mode === "peer" ? "Friend's Waters" : "Enemy Waters";
+
+      if (net.roomId) {
+        roomBadge.style.display = "inline-block";
+        roomBadge.textContent = `Room: ${net.roomId}`;
+        copyBtn.style.display = "inline-block";
+      } else {
+        roomBadge.style.display = "none";
+        copyBtn.style.display = "none";
+      }
+
+      if (net.mode === "ai") {
+        mpStatus.className = "mp-status";
+        mpStatus.textContent = "Mode: Solo vs AI";
+      } else if (net.connected) {
+        mpStatus.className = "mp-status connected";
+        mpStatus.textContent = `Connected (${net.role === "host" ? "Host" : "Guest"})`;
+      } else if (net.roomId) {
+        mpStatus.className = "mp-status";
+        mpStatus.textContent = "Waiting for friend to join...";
+      } else {
+        mpStatus.className = "mp-status";
+        mpStatus.textContent = "Host a room or enter a friend's Room ID";
+      }
+    }
+
     function renderAll() {
       document.getElementById("scoreVal").textContent = game.score;
       document.getElementById("streakVal").textContent = `${game.streak}x`;
       const acc = game.shotsFired > 0 ? Math.round((game.shotsHit / game.shotsFired) * 100) : 0;
       document.getElementById("accVal").textContent = `${acc}%`;
 
+      renderMultiplayerUI();
       renderFleetPips("playerFleetPips", game.playerFleet);
       renderFleetPips("enemyFleetPips", game.enemyFleet);
       renderGridCells("playerGrid", game.playerGrid, game.playerFleet, true);
@@ -1315,6 +1551,7 @@
       const radarBtn = document.getElementById("radarBtn");
       const airstrikeBtn = document.getElementById("airstrikeBtn");
       const axisBtn = document.getElementById("axisBtn");
+      const startBtn = document.getElementById("startBattleBtn");
 
       radarBtn.textContent = `📡 Radar Sweep (${game.radars})`;
       airstrikeBtn.textContent = `✈️ Air Strike (${game.airstrikes})`;
@@ -1331,11 +1568,22 @@
       if (game.phase === "deploy") {
         deployPanel.style.display = "flex";
         const allPlaced = game.playerFleet.every((s) => s.placed);
-        document.getElementById("startBattleBtn").disabled = !allPlaced;
+        startBtn.textContent = net.mode === "peer"
+          ? (net.localReady ? "Waiting for Friend..." : "Ready for Battle")
+          : "Start Battle";
+        startBtn.disabled = !allPlaced || (net.mode === "peer" && (!net.connected || net.localReady));
+
         document.getElementById("rotateBtn").textContent = `↻ Rotate (${game.deployHorizontal ? "H" : "V"})`;
-        statusText.textContent = allPlaced
-          ? "All 5 ships deployed! Click Start Battle to engage."
-          : "Select a ship and click Your Fleet to place it (or click Randomize).";
+
+        if (net.mode === "peer" && !net.connected) {
+          statusText.textContent = "Connect to your friend above, deploy your ships, then click Ready.";
+        } else if (net.mode === "peer" && net.localReady && !net.remoteReady) {
+          statusText.textContent = "Fleet locked in! Waiting for your friend to finish deploying...";
+        } else {
+          statusText.textContent = allPlaced
+            ? (net.mode === "peer" ? "All 5 ships deployed! Click Ready for Battle." : "All 5 ships deployed! Click Start Battle to engage.")
+            : "Select a ship and click Your Fleet to place it (or click Randomize).";
+        }
 
         const shipList = document.getElementById("shipSelectList");
         shipList.innerHTML = game.playerFleet
@@ -1351,6 +1599,7 @@
 
         shipList.querySelectorAll(".ship-pill").forEach((pill) => {
           pill.addEventListener("click", () => {
+            if (net.localReady) return;
             const clickedId = pill.dataset.shipId;
             const targetShip = game.playerFleet.find((s) => s.id === clickedId);
             if (targetShip && targetShip.placed) {
@@ -1369,6 +1618,9 @@
         } else {
           statusText.textContent = "Your turn: click a coordinate on Enemy Waters to fire.";
         }
+      } else if (game.phase === "waitingTurn") {
+        deployPanel.style.display = "none";
+        statusText.textContent = "Waiting for your friend to take their turn...";
       } else if (game.phase === "aiTurn") {
         deployPanel.style.display = "none";
         statusText.textContent = "Enemy incoming fire...";
@@ -1378,28 +1630,279 @@
       }
     }
 
+    // --- PeerJS Networking ---
+    function cleanupPeer() {
+      if (net.conn) {
+        try { net.conn.close(); } catch (_) {}
+      }
+      if (net.peer) {
+        try { net.peer.destroy(); } catch (_) {}
+      }
+      net.conn = null;
+      net.peer = null;
+      net.connected = false;
+      net.roomId = "";
+      net.localReady = false;
+      net.remoteReady = false;
+      net.pendingResolve = null;
+    }
+
+    function sendPeerMessage(payload) {
+      if (net.conn && net.connected) {
+        net.conn.send(payload);
+      }
+    }
+
+    function sendPeerRequest(payload) {
+      return new Promise((resolve) => {
+        net.pendingResolve = resolve;
+        sendPeerMessage(payload);
+      });
+    }
+
+    function checkStartPeerBattle() {
+      if (net.mode !== "peer" || !net.connected) return;
+      if (net.localReady && net.remoteReady && game.phase === "deploy") {
+        game.phase = net.role === "host" ? "playerTurn" : "waitingTurn";
+        addLog(`⚔️ Both fleets ready! ${net.role === "host" ? "You have the first shot." : "Host takes the first shot."}`);
+        renderAll();
+      }
+    }
+
+    function handlePeerData(msg) {
+      if (!msg || typeof msg !== "object") return;
+
+      if (msg.type === "READY") {
+        net.remoteReady = true;
+        addLog("⚓ Friend's fleet is ready!");
+        checkStartPeerBattle();
+        renderAll();
+        return;
+      }
+
+      if (msg.type === "SHOT") {
+        const res = resolveShotOnMyGrid(msg.r, msg.c);
+        if (res.outcome === "hit" || res.outcome === "sunk") {
+          sfx.hit();
+          if (res.outcome === "sunk") {
+            sfx.sunk();
+            addLog(`🚨 Friend sank your ${res.ship.name} at ${coordName(msg.r, msg.c)}!`);
+          } else {
+            addLog(`⚠️ Friend hit your ship at ${coordName(msg.r, msg.c)}!`);
+          }
+        } else if (res.outcome === "miss") {
+          addLog(`Friend fired at ${coordName(msg.r, msg.c)} and missed.`);
+        }
+        renderAll();
+        sendPeerMessage({ type: "SHOT_RESULT", ...res });
+
+        if (res.allSunk) {
+          endGame(false);
+        }
+        return;
+      }
+
+      if (msg.type === "SHOT_RESULT") {
+        if (net.pendingResolve) {
+          const resolve = net.pendingResolve;
+          net.pendingResolve = null;
+          resolve(msg);
+        }
+        return;
+      }
+
+      if (msg.type === "RADAR") {
+        let detected = 0;
+        const shipCells = [];
+        for (const { r, c } of msg.coords || []) {
+          if (game.playerGrid[r] && game.playerGrid[r][c] && game.playerGrid[r][c].shipId && !game.playerGrid[r][c].shot) {
+            detected++;
+            shipCells.push({ r, c });
+          }
+        }
+        addLog(`📡 Friend ran a Radar Sweep over your waters.`);
+        sendPeerMessage({ type: "RADAR_RESULT", detected, shipCells });
+        return;
+      }
+
+      if (msg.type === "RADAR_RESULT") {
+        if (net.pendingResolve) {
+          const resolve = net.pendingResolve;
+          net.pendingResolve = null;
+          resolve(msg);
+        }
+        return;
+      }
+
+      if (msg.type === "END_TURN") {
+        if (game.phase !== "over" && !allShipsSunk(game.playerFleet)) {
+          game.phase = "playerTurn";
+          addLog("🎯 Your turn to fire!");
+          renderAll();
+        }
+        return;
+      }
+
+      if (msg.type === "REMATCH") {
+        initGame(true);
+        addLog("🔄 Friend started a new match. Deploy your ships!");
+        renderAll();
+      }
+    }
+
+    function bindConnection(conn, role) {
+      net.conn = conn;
+      net.role = role;
+
+      conn.on("open", () => {
+        net.connected = true;
+        addLog(`✅ Connected to ${role === "host" ? "friend" : "host"}!`);
+        renderAll();
+      });
+
+      conn.on("data", handlePeerData);
+
+      conn.on("close", () => {
+        net.connected = false;
+        addLog("❌ Peer connection closed.");
+        renderAll();
+      });
+
+      conn.on("error", (err) => {
+        addLog(`⚠️ Connection error: ${err?.message || err}`);
+        renderAll();
+      });
+    }
+
+    function hostPeerRoom() {
+      if (typeof Peer === "undefined") {
+        addLog("⚠️ PeerJS library failed to load. Check your internet connection.");
+        return;
+      }
+      cleanupPeer();
+      initGame(true);
+      net.mode = "peer";
+      net.role = "host";
+
+      const shortCode = "BTL-" + Math.random().toString(36).substring(2, 7).toUpperCase();
+      const peer = new Peer(shortCode);
+      net.peer = peer;
+      net.roomId = shortCode;
+      addLog(`📡 Creating room ${shortCode}...`);
+      renderAll();
+
+      peer.on("open", (id) => {
+        net.roomId = id;
+        addLog(`✅ Room ready! Share ID "${id}" with your friend.`);
+        renderAll();
+      });
+
+      peer.on("connection", (conn) => {
+        bindConnection(conn, "host");
+      });
+
+      peer.on("error", (err) => {
+        addLog(`⚠️ Peer error: ${err?.type || err?.message || err}`);
+        renderAll();
+      });
+    }
+
+    function joinPeerRoom() {
+      if (typeof Peer === "undefined") {
+        addLog("⚠️ PeerJS library failed to load. Check your internet connection.");
+        return;
+      }
+      const targetId = document.getElementById("joinCodeInput").value.trim().toUpperCase();
+      if (!targetId) {
+        addLog("Enter your friend's Room ID first.");
+        return;
+      }
+
+      cleanupPeer();
+      initGame(true);
+      net.mode = "peer";
+      net.role = "guest";
+      net.roomId = targetId;
+
+      const peer = new Peer();
+      net.peer = peer;
+      addLog(`🔌 Connecting to room ${targetId}...`);
+      renderAll();
+
+      peer.on("open", () => {
+        const conn = peer.connect(targetId, { reliable: true });
+        bindConnection(conn, "guest");
+      });
+
+      peer.on("error", (err) => {
+        addLog(`⚠️ Could not join room: ${err?.type || err?.message || err}`);
+        renderAll();
+      });
+    }
+
     buildGridDOM("playerGrid", false);
     buildGridDOM("enemyGrid", true);
 
+    document.getElementById("modeAiBtn").addEventListener("click", () => {
+      if (net.mode === "ai") return;
+      cleanupPeer();
+      net.mode = "ai";
+      initGame(false);
+    });
+
+    document.getElementById("modePeerBtn").addEventListener("click", () => {
+      if (net.mode === "peer") return;
+      net.mode = "peer";
+      initGame(false);
+      addLog("🌐 PeerJS mode selected. Click Host Room or enter a Room ID to join.");
+      renderAll();
+    });
+
+    document.getElementById("hostRoomBtn").addEventListener("click", hostPeerRoom);
+    document.getElementById("joinRoomBtn").addEventListener("click", joinPeerRoom);
+
+    document.getElementById("copyRoomBtn").addEventListener("click", async () => {
+      if (!net.roomId) return;
+      try {
+        await navigator.clipboard.writeText(net.roomId);
+        addLog(`📋 Copied Room ID: ${net.roomId}`);
+      } catch (_) {
+        addLog(`Room ID: ${net.roomId}`);
+      }
+    });
+
     document.getElementById("rotateBtn").addEventListener("click", () => {
+      if (net.localReady) return;
       game.deployHorizontal = !game.deployHorizontal;
       renderAll();
     });
 
     window.addEventListener("keydown", (e) => {
-      if (e.key.toLowerCase() === "r" && game?.phase === "deploy") {
+      if (e.key.toLowerCase() === "r" && game?.phase === "deploy" && !net.localReady) {
         game.deployHorizontal = !game.deployHorizontal;
         renderAll();
       }
     });
 
     document.getElementById("randomFleetBtn").addEventListener("click", () => {
+      if (net.localReady) return;
       randomizeFleet(game.playerGrid, game.playerFleet);
       renderAll();
     });
 
     document.getElementById("startBattleBtn").addEventListener("click", () => {
       if (!game.playerFleet.every((s) => s.placed)) return;
+
+      if (net.mode === "peer") {
+        if (!net.connected || net.localReady) return;
+        net.localReady = true;
+        sendPeerMessage({ type: "READY" });
+        addLog("⚓ Fleet ready! Waiting for friend...");
+        checkStartPeerBattle();
+        renderAll();
+        return;
+      }
+
       game.phase = "playerTurn";
       addLog("⚔️ Battle started! Land 3 hits in a row for a Radar Sweep, 5 hits for an Air Strike, or sink ships for +1 Air Strike.");
       renderAll();
@@ -1427,8 +1930,15 @@
       e.target.textContent = on ? "🔊 SFX: On" : "🔇 SFX: Off";
     });
 
-    document.getElementById("newGameBtn").addEventListener("click", initGame);
-    document.getElementById("playAgainBtn").addEventListener("click", initGame);
+    function triggerNewGame() {
+      if (net.mode === "peer" && net.connected) {
+        sendPeerMessage({ type: "REMATCH" });
+      }
+      initGame(false);
+    }
+
+    document.getElementById("newGameBtn").addEventListener("click", triggerNewGame);
+    document.getElementById("playAgainBtn").addEventListener("click", triggerNewGame);
 
     initGame();
   </script>
