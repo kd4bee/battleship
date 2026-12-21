@@ -18,9 +18,6 @@
   <!-- Manifest placeholder populated dynamically -->
   <link rel="manifest" id="pwaManifest" />
 
-  <!-- PeerJS for Peer-to-Peer Multiplayer -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-
   <style>
     :root {
       --bg-deep: #071321;
@@ -561,13 +558,14 @@
   <div class="mp-bar">
     <div class="mp-controls">
       <button id="modeAiBtn" class="active-tool">🤖 Solo vs AI</button>
-      <button id="modePeerBtn">🌐 VS Friend (PeerJS)</button>
-      <span id="peerControls" style="display:none; align-items:center; gap:8px; flex-wrap:wrap;">
+      <button id="modeFbBtn">🔥 VS Friend (Firebase)</button>
+      <span id="fbControls" style="display:none; align-items:center; gap:8px; flex-wrap:wrap;">
         <button id="hostRoomBtn">Host Room</button>
-        <input id="joinCodeInput" class="room-input" type="text" placeholder="Friend's Room ID" maxlength="32" />
+        <input id="joinCodeInput" class="room-input" type="text" placeholder="Room Code" maxlength="20" />
         <button id="joinRoomBtn">Join</button>
         <span id="roomCodeDisplay" class="room-badge" style="display:none;"></span>
-        <button id="copyRoomBtn" style="display:none;">Copy ID</button>
+        <button id="copyRoomBtn" style="display:none;">Copy Code</button>
+        <button id="leaveRoomBtn" style="display:none;">Leave</button>
       </span>
     </div>
     <span id="mpStatusText" class="mp-status">Mode: Solo vs AI</span>
@@ -717,7 +715,7 @@
 
       if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
         const swCode = `
-          const CACHE_NAME = "arcade-battleship-v5";
+          const CACHE_NAME = "arcade-battleship-fb-v2";
           const APP_URL = ${JSON.stringify(baseUrl)};
 
           self.addEventListener("install", (event) => {
@@ -784,8 +782,31 @@
     })();
   </script>
 
-  <!-- Game + PeerJS Logic -->
-  <script>
+  <!-- Game + Firebase Realtime Database Logic -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-app.js";
+    import {
+      getDatabase,
+      ref,
+      set,
+      get,
+      update,
+      onValue,
+      off,
+      push
+    } from "https://www.gstatic.com/firebasejs/12.17.1/firebase-database.js";
+
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyDKHHnBg4QRQdYaVTMdgr-gIc_B0Noquq0",
+      authDomain: "battleship-24795.firebaseapp.com",
+      databaseURL: "https://battleship-24795-default-rtdb.firebaseio.com",
+      projectId: "battleship-24795",
+      storageBucket: "battleship-24795.firebasestorage.app",
+      messagingSenderId: "991997432691",
+      appId: "1:991997432691:web:3cf96e723355bafe53eb06",
+      measurementId: "G-KFHDSBG8TQ"
+    };
+
     const GRID_SIZE = 10;
     const COLS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
     const SHIP_SPECS = [
@@ -866,18 +887,38 @@
     })();
 
     let game = null;
+    let db = null;
 
-    const net = {
-      mode: "ai", // "ai" | "peer"
+    const fb = {
+      mode: "ai", // "ai" | "firebase"
       role: null, // "host" | "guest"
-      peer: null,
-      conn: null,
-      connected: false,
       roomId: "",
+      connected: false,
       localReady: false,
       remoteReady: false,
-      pendingResolve: null
+      rematchId: 0,
+      handledMoves: new Set(),
+      handledResults: new Set(),
+      pendingResolvers: new Map(),
+      listeners: []
     };
+
+    function isFirebaseConfigured() {
+      return Boolean(
+        FIREBASE_CONFIG.apiKey &&
+        !FIREBASE_CONFIG.apiKey.startsWith("YOUR_") &&
+        FIREBASE_CONFIG.databaseURL &&
+        !FIREBASE_CONFIG.databaseURL.includes("YOUR_PROJECT_ID")
+      );
+    }
+
+    function ensureFirebaseDb() {
+      if (db) return db;
+      if (!isFirebaseConfigured()) return null;
+      const app = initializeApp(FIREBASE_CONFIG);
+      db = getDatabase(app);
+      return db;
+    }
 
     function createEmptyGrid() {
       return Array.from({ length: GRID_SIZE }, () =>
@@ -957,13 +998,13 @@
       const enemyGrid = createEmptyGrid();
       const playerFleet = createFleet();
       const enemyFleet = createFleet();
-      if (net.mode === "ai") {
+      if (fb.mode === "ai") {
         randomizeFleet(enemyGrid, enemyFleet);
       }
 
-      net.localReady = false;
-      net.remoteReady = false;
-      net.pendingResolve = null;
+      fb.localReady = false;
+      fb.remoteReady = false;
+      fb.pendingResolvers.clear();
 
       game = {
         phase: "deploy",
@@ -1116,6 +1157,34 @@
       return { outcome: "hit", r, c };
     }
 
+    async function sendFirebaseMoveAndWait(movePayload) {
+      const database = ensureFirebaseDb();
+      if (!database || !fb.roomId) throw new Error("Firebase room not connected.");
+
+      const movesRef = ref(database, `rooms/${fb.roomId}/moves`);
+      const newMoveRef = push(movesRef);
+      const moveId = newMoveRef.key;
+
+      await set(newMoveRef, {
+        ...movePayload,
+        by: fb.role,
+        rematchId: fb.rematchId,
+        createdAt: Date.now()
+      });
+
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          fb.pendingResolvers.delete(moveId);
+          reject(new Error("Timed out waiting for friend's response."));
+        }, 20000);
+
+        fb.pendingResolvers.set(moveId, (result) => {
+          clearTimeout(timeout);
+          resolve(result);
+        });
+      });
+    }
+
     async function fireAtEnemyCell(r, c, fromAirstrike = false) {
       const cell = game.enemyGrid[r][c];
       if (cell.shot) return { outcome: "already" };
@@ -1124,13 +1193,24 @@
         game.shotsFired += 1;
       }
 
-      if (net.mode === "peer") {
-        if (!net.conn || !net.connected) {
-          addLog("⚠️ Not connected to friend.");
+      if (fb.mode === "firebase") {
+        if (!fb.connected || !fb.roomId) {
+          addLog("⚠️ Connect to a Firebase room first.");
           return { outcome: "error" };
         }
         cell.shot = "pending";
-        const reply = await sendPeerRequest({ type: "SHOT", r, c });
+        renderAll();
+
+        let reply;
+        try {
+          reply = await sendFirebaseMoveAndWait({ type: "SHOT", r, c });
+        } catch (err) {
+          cell.shot = false;
+          addLog(`⚠️ ${err.message}`);
+          renderAll();
+          return { outcome: "error" };
+        }
+
         if (reply.outcome === "already") {
           recordEnemyOutcome(r, c, "miss");
           return { outcome: "already" };
@@ -1153,7 +1233,7 @@
         return res;
       }
 
-      // Solo vs AI local resolution
+      // Solo vs AI
       if (!cell.shipId) {
         cell.shot = "miss";
         if (!fromAirstrike) game.streak = 0;
@@ -1190,13 +1270,17 @@
       }
 
       let detected = 0;
-      if (net.mode === "peer" && net.conn && net.connected) {
-        const reply = await sendPeerRequest({ type: "RADAR", coords });
-        detected = reply.detected || 0;
-        for (const p of reply.shipCells || []) {
-          if (game.enemyGrid[p.r] && game.enemyGrid[p.r][p.c] && !game.enemyGrid[p.r][p.c].shot) {
-            game.enemyGrid[p.r][p.c].scannedHasShip = true;
+      if (fb.mode === "firebase" && fb.connected) {
+        try {
+          const reply = await sendFirebaseMoveAndWait({ type: "RADAR", coords });
+          detected = reply.detected || 0;
+          for (const p of reply.shipCells || []) {
+            if (game.enemyGrid[p.r] && game.enemyGrid[p.r][p.c] && !game.enemyGrid[p.r][p.c].shot) {
+              game.enemyGrid[p.r][p.c].scannedHasShip = true;
+            }
           }
+        } catch (err) {
+          addLog(`⚠️ Radar sync warning: ${err.message}`);
         }
       } else {
         for (const { r, c } of coords) {
@@ -1244,13 +1328,17 @@
       }
 
       if (won || allShipsSunk(game.enemyFleet)) {
+        if (fb.mode === "firebase" && db && fb.roomId) {
+          await update(ref(db, `rooms/${fb.roomId}/meta`), { winner: fb.role });
+        }
         endGame(true);
         return;
       }
 
-      if (net.mode === "peer") {
+      if (fb.mode === "firebase") {
         game.phase = "waitingTurn";
-        sendPeerMessage({ type: "END_TURN" });
+        const nextTurn = fb.role === "host" ? "guest" : "host";
+        await update(ref(db, `rooms/${fb.roomId}/meta`), { turn: nextTurn });
         renderAll();
       } else {
         game.phase = "aiTurn";
@@ -1276,13 +1364,17 @@
       if (res.outcome === "already" || res.outcome === "error") return;
 
       if (res.win || allShipsSunk(game.enemyFleet)) {
+        if (fb.mode === "firebase" && db && fb.roomId) {
+          await update(ref(db, `rooms/${fb.roomId}/meta`), { winner: fb.role });
+        }
         endGame(true);
         return;
       }
 
-      if (net.mode === "peer") {
+      if (fb.mode === "firebase") {
         game.phase = "waitingTurn";
-        sendPeerMessage({ type: "END_TURN" });
+        const nextTurn = fb.role === "host" ? "guest" : "host";
+        await update(ref(db, `rooms/${fb.roomId}/meta`), { turn: nextTurn });
         renderAll();
       } else {
         game.phase = "aiTurn";
@@ -1379,7 +1471,7 @@
     }
 
     function handlePlayerCellClick(r, c) {
-      if (game.phase !== "deploy") return;
+      if (game.phase !== "deploy" || fb.localReady) return;
       const ship = game.playerFleet.find((s) => s.id === game.deployShipId);
       if (!ship) return;
 
@@ -1399,7 +1491,7 @@
 
     function showPlayerHoverPreview(r, c) {
       clearPreviews();
-      if (game.phase !== "deploy") return;
+      if (game.phase !== "deploy" || fb.localReady) return;
       const ship = game.playerFleet.find((s) => s.id === game.deployShipId);
       if (!ship) return;
 
@@ -1525,39 +1617,45 @@
 
     function renderMultiplayerUI() {
       const modeAiBtn = document.getElementById("modeAiBtn");
-      const modePeerBtn = document.getElementById("modePeerBtn");
-      const peerControls = document.getElementById("peerControls");
+      const modeFbBtn = document.getElementById("modeFbBtn");
+      const fbControls = document.getElementById("fbControls");
       const roomBadge = document.getElementById("roomCodeDisplay");
       const copyBtn = document.getElementById("copyRoomBtn");
+      const leaveBtn = document.getElementById("leaveRoomBtn");
       const mpStatus = document.getElementById("mpStatusText");
       const enemyTitle = document.getElementById("enemyBoardTitle");
 
-      modeAiBtn.classList.toggle("active-tool", net.mode === "ai");
-      modePeerBtn.classList.toggle("active-tool", net.mode === "peer");
-      peerControls.style.display = net.mode === "peer" ? "inline-flex" : "none";
-      enemyTitle.textContent = net.mode === "peer" ? "Friend's Waters" : "Enemy Waters";
+      modeAiBtn.classList.toggle("active-tool", fb.mode === "ai");
+      modeFbBtn.classList.toggle("active-tool", fb.mode === "firebase");
+      fbControls.style.display = fb.mode === "firebase" ? "inline-flex" : "none";
+      enemyTitle.textContent = fb.mode === "firebase" ? "Friend's Waters" : "Enemy Waters";
 
-      if (net.roomId) {
+      if (fb.roomId) {
         roomBadge.style.display = "inline-block";
-        roomBadge.textContent = `Room: ${net.roomId}`;
+        roomBadge.textContent = `Room: ${fb.roomId}`;
         copyBtn.style.display = "inline-block";
+        leaveBtn.style.display = "inline-block";
       } else {
         roomBadge.style.display = "none";
         copyBtn.style.display = "none";
+        leaveBtn.style.display = "none";
       }
 
-      if (net.mode === "ai") {
+      if (fb.mode === "ai") {
         mpStatus.className = "mp-status";
         mpStatus.textContent = "Mode: Solo vs AI";
-      } else if (net.connected) {
-        mpStatus.className = "mp-status connected";
-        mpStatus.textContent = `Connected (${net.role === "host" ? "Host" : "Guest"})`;
-      } else if (net.roomId) {
+      } else if (!isFirebaseConfigured()) {
         mpStatus.className = "mp-status";
-        mpStatus.textContent = "Waiting for friend to join...";
+        mpStatus.textContent = "Add FIREBASE_CONFIG in HTML to connect";
+      } else if (fb.connected) {
+        mpStatus.className = "mp-status connected";
+        mpStatus.textContent = `Connected (${fb.role === "host" ? "Host" : "Guest"})`;
+      } else if (fb.roomId) {
+        mpStatus.className = "mp-status";
+        mpStatus.textContent = "Waiting for friend in room...";
       } else {
         mpStatus.className = "mp-status";
-        mpStatus.textContent = "Host a room or enter a friend's Room ID";
+        mpStatus.textContent = "Host a room or enter a Room Code";
       }
     }
 
@@ -1595,20 +1693,20 @@
       if (game.phase === "deploy") {
         deployPanel.style.display = "flex";
         const allPlaced = game.playerFleet.every((s) => s.placed);
-        startBtn.textContent = net.mode === "peer"
-          ? (net.localReady ? "Waiting for Friend..." : "Ready for Battle")
+        startBtn.textContent = fb.mode === "firebase"
+          ? (fb.localReady ? "Waiting for Friend..." : "Ready for Battle")
           : "Start Battle";
-        startBtn.disabled = !allPlaced || (net.mode === "peer" && (!net.connected || net.localReady));
+        startBtn.disabled = !allPlaced || (fb.mode === "firebase" && (!fb.connected || fb.localReady));
 
         document.getElementById("rotateBtn").textContent = `↻ Rotate (${game.deployHorizontal ? "H" : "V"})`;
 
-        if (net.mode === "peer" && !net.connected) {
-          statusText.textContent = "Connect to your friend above, deploy your ships, then click Ready.";
-        } else if (net.mode === "peer" && net.localReady && !net.remoteReady) {
+        if (fb.mode === "firebase" && !fb.connected) {
+          statusText.textContent = "Host or join a Firebase room above, deploy your ships, then click Ready.";
+        } else if (fb.mode === "firebase" && fb.localReady && !fb.remoteReady) {
           statusText.textContent = "Fleet locked in! Waiting for your friend to finish deploying...";
         } else {
           statusText.textContent = allPlaced
-            ? (net.mode === "peer" ? "All 5 ships deployed! Click Ready for Battle." : "All 5 ships deployed! Click Start Battle to engage.")
+            ? (fb.mode === "firebase" ? "All 5 ships deployed! Click Ready for Battle." : "All 5 ships deployed! Click Start Battle to engage.")
             : "Select a ship and click Your Fleet to place it (or click Randomize).";
         }
 
@@ -1626,7 +1724,7 @@
 
         shipList.querySelectorAll(".ship-pill").forEach((pill) => {
           pill.addEventListener("click", () => {
-            if (net.localReady) return;
+            if (fb.localReady) return;
             const clickedId = pill.dataset.shipId;
             const targetShip = game.playerFleet.find((s) => s.id === clickedId);
             if (targetShip && targetShip.placed) {
@@ -1657,275 +1755,272 @@
       }
     }
 
-    // --- PeerJS Networking ---
-    function cleanupPeer() {
-      if (net.conn) {
-        try { net.conn.close(); } catch (_) {}
+    // --- Firebase Room Sync ---
+    function detachFirebaseListeners() {
+      for (const { refObj, cb } of fb.listeners) {
+        try { off(refObj, "value", cb); } catch (_) {}
       }
-      if (net.peer) {
-        try { net.peer.destroy(); } catch (_) {}
-      }
-      net.conn = null;
-      net.peer = null;
-      net.connected = false;
-      net.roomId = "";
-      net.localReady = false;
-      net.remoteReady = false;
-      net.pendingResolve = null;
+      fb.listeners = [];
+      fb.connected = false;
+      fb.roomId = "";
+      fb.role = null;
+      fb.localReady = false;
+      fb.remoteReady = false;
+      fb.handledMoves.clear();
+      fb.handledResults.clear();
+      fb.pendingResolvers.clear();
     }
 
-    function sendPeerMessage(payload) {
-      if (net.conn && net.connected) {
-        net.conn.send(payload);
-      }
-    }
+    function attachFirebaseRoom(roomId, role) {
+      const database = ensureFirebaseDb();
+      if (!database) return;
 
-    function sendPeerRequest(payload) {
-      return new Promise((resolve) => {
-        net.pendingResolve = resolve;
-        sendPeerMessage(payload);
-      });
-    }
+      detachFirebaseListeners();
+      fb.mode = "firebase";
+      fb.roomId = roomId;
+      fb.role = role;
 
-    function checkStartPeerBattle() {
-      if (net.mode !== "peer" || !net.connected) return;
-      if (net.localReady && net.remoteReady && game.phase === "deploy") {
-        game.phase = net.role === "host" ? "playerTurn" : "waitingTurn";
-        addLog(`⚔️ Both fleets ready! ${net.role === "host" ? "You have the first shot." : "Host takes the first shot."}`);
+      const metaRef = ref(database, `rooms/${roomId}/meta`);
+      const movesRef = ref(database, `rooms/${roomId}/moves`);
+      const resultsRef = ref(database, `rooms/${roomId}/results`);
+
+      const onMeta = (snap) => {
+        const meta = snap.val();
+        if (!meta) return;
+
+        fb.connected = Boolean(meta.hostJoined && meta.guestJoined);
+        fb.remoteReady = role === "host" ? Boolean(meta.guestReady) : Boolean(meta.hostReady);
+
+        if (typeof meta.rematchId === "number" && meta.rematchId > fb.rematchId) {
+          fb.rematchId = meta.rematchId;
+          fb.handledMoves.clear();
+          fb.handledResults.clear();
+          initGame(true);
+          addLog("🔄 New match started in room. Deploy your ships!");
+          return;
+        }
+
+        if (game.phase === "deploy" && meta.hostReady && meta.guestReady) {
+          game.phase = meta.turn === role ? "playerTurn" : "waitingTurn";
+          addLog(`⚔️ Both fleets ready! ${meta.turn === role ? "You have the first shot." : "Friend has the first shot."}`);
+        } else if (game.phase !== "over" && game.phase !== "deploy" && meta.turn) {
+          game.phase = meta.turn === role ? "playerTurn" : "waitingTurn";
+        }
+
+        if (meta.winner && game.phase !== "over") {
+          endGame(meta.winner === role);
+          return;
+        }
+
         renderAll();
-      }
-    }
+      };
 
-    function handlePeerData(msg) {
-      if (!msg || typeof msg !== "object") return;
+      const onMoves = async (snap) => {
+        const moves = snap.val();
+        if (!moves) return;
 
-      if (msg.type === "READY") {
-        net.remoteReady = true;
-        addLog("⚓ Friend's fleet is ready!");
-        checkStartPeerBattle();
-        renderAll();
-        return;
-      }
+        for (const [moveId, move] of Object.entries(moves)) {
+          if (!move || move.by === role || fb.handledMoves.has(moveId)) continue;
+          if (typeof move.rematchId === "number" && move.rematchId !== fb.rematchId) continue;
+          fb.handledMoves.add(moveId);
 
-      if (msg.type === "SHOT") {
-        const res = resolveShotOnMyGrid(msg.r, msg.c);
-        if (res.outcome === "hit" || res.outcome === "sunk") {
-          sfx.hit();
-          if (res.outcome === "sunk") {
-            sfx.sunk();
-            addLog(`🚨 Friend sank your ${res.ship.name} at ${coordName(msg.r, msg.c)}!`);
-          } else {
-            addLog(`⚠️ Friend hit your ship at ${coordName(msg.r, msg.c)}!`);
+          if (move.type === "SHOT") {
+            const res = resolveShotOnMyGrid(move.r, move.c);
+            if (res.outcome === "hit" || res.outcome === "sunk") {
+              sfx.hit();
+              if (res.outcome === "sunk") {
+                sfx.sunk();
+                addLog(`🚨 Friend sank your ${res.ship.name} at ${coordName(move.r, move.c)}!`);
+              } else {
+                addLog(`⚠️ Friend hit your ship at ${coordName(move.r, move.c)}!`);
+              }
+            } else if (res.outcome === "miss") {
+              addLog(`Friend fired at ${coordName(move.r, move.c)} and missed.`);
+            }
+            renderAll();
+
+            await set(ref(database, `rooms/${roomId}/results/${moveId}`), {
+              ...res,
+              rematchId: fb.rematchId
+            });
+
+            if (res.allSunk) {
+              await update(ref(database, `rooms/${roomId}/meta`), { winner: move.by });
+              endGame(false);
+            }
+          } else if (move.type === "RADAR") {
+            let detected = 0;
+            const shipCells = [];
+            for (const { r, c } of move.coords || []) {
+              if (game.playerGrid[r] && game.playerGrid[r][c] && game.playerGrid[r][c].shipId && !game.playerGrid[r][c].shot) {
+                detected++;
+                shipCells.push({ r, c });
+              }
+            }
+            addLog(`📡 Friend ran a Radar Sweep over your waters.`);
+            await set(ref(database, `rooms/${roomId}/results/${moveId}`), {
+              detected,
+              shipCells,
+              rematchId: fb.rematchId
+            });
           }
-        } else if (res.outcome === "miss") {
-          addLog(`Friend fired at ${coordName(msg.r, msg.c)} and missed.`);
         }
-        renderAll();
-        sendPeerMessage({ type: "SHOT_RESULT", ...res });
+      };
 
-        if (res.allSunk) {
-          endGame(false);
-        }
-        return;
-      }
+      const onResults = (snap) => {
+        const results = snap.val();
+        if (!results) return;
 
-      if (msg.type === "SHOT_RESULT") {
-        if (net.pendingResolve) {
-          const resolve = net.pendingResolve;
-          net.pendingResolve = null;
-          resolve(msg);
-        }
-        return;
-      }
-
-      if (msg.type === "RADAR") {
-        let detected = 0;
-        const shipCells = [];
-        for (const { r, c } of msg.coords || []) {
-          if (game.playerGrid[r] && game.playerGrid[r][c] && game.playerGrid[r][c].shipId && !game.playerGrid[r][c].shot) {
-            detected++;
-            shipCells.push({ r, c });
+        for (const [moveId, result] of Object.entries(results)) {
+          if (!result || fb.handledResults.has(moveId)) continue;
+          const resolver = fb.pendingResolvers.get(moveId);
+          if (resolver) {
+            fb.handledResults.add(moveId);
+            fb.pendingResolvers.delete(moveId);
+            resolver(result);
           }
         }
-        addLog(`📡 Friend ran a Radar Sweep over your waters.`);
-        sendPeerMessage({ type: "RADAR_RESULT", detected, shipCells });
-        return;
-      }
+      };
 
-      if (msg.type === "RADAR_RESULT") {
-        if (net.pendingResolve) {
-          const resolve = net.pendingResolve;
-          net.pendingResolve = null;
-          resolve(msg);
-        }
-        return;
-      }
-
-      if (msg.type === "END_TURN") {
-        if (game.phase !== "over" && !allShipsSunk(game.playerFleet)) {
-          game.phase = "playerTurn";
-          addLog("🎯 Your turn to fire!");
-          renderAll();
-        }
-        return;
-      }
-
-      if (msg.type === "REMATCH") {
-        initGame(true);
-        addLog("🔄 Friend started a new match. Deploy your ships!");
-        renderAll();
-      }
+      onValue(metaRef, onMeta);
+      onValue(movesRef, onMoves);
+      onValue(resultsRef, onResults);
+      fb.listeners.push(
+        { refObj: metaRef, cb: onMeta },
+        { refObj: movesRef, cb: onMoves },
+        { refObj: resultsRef, cb: onResults }
+      );
     }
 
-    function bindConnection(conn, role) {
-      net.conn = conn;
-      net.role = role;
-
-      conn.on("open", () => {
-        net.connected = true;
-        addLog(`✅ Connected to ${role === "host" ? "friend" : "host"}!`);
+    async function hostFirebaseRoom() {
+      const database = ensureFirebaseDb();
+      if (!database) {
+        addLog("⚠️ Set your FIREBASE_CONFIG credentials first.");
         renderAll();
-      });
-
-      conn.on("data", handlePeerData);
-
-      conn.on("close", () => {
-        net.connected = false;
-        addLog("❌ Peer connection closed.");
-        renderAll();
-      });
-
-      conn.on("error", (err) => {
-        addLog(`⚠️ Connection error: ${err?.message || err}`);
-        renderAll();
-      });
-    }
-
-    function hostPeerRoom() {
-      if (typeof Peer === "undefined") {
-        addLog("⚠️ PeerJS library failed to load. Check your internet connection.");
         return;
       }
-      cleanupPeer();
+
+      const code = "BTL-" + Math.random().toString(36).substring(2, 7).toUpperCase();
       initGame(true);
-      net.mode = "peer";
-      net.role = "host";
+      fb.mode = "firebase";
+      fb.role = "host";
+      fb.roomId = code;
 
-      const shortCode = "BTL-" + Math.random().toString(36).substring(2, 7).toUpperCase();
-      const peer = new Peer(shortCode);
-      net.peer = peer;
-      net.roomId = shortCode;
-      addLog(`📡 Creating room ${shortCode}...`);
+      await set(ref(database, `rooms/${code}/meta`), {
+        hostJoined: true,
+        guestJoined: false,
+        hostReady: false,
+        guestReady: false,
+        turn: "host",
+        winner: null,
+        rematchId: 0,
+        createdAt: Date.now()
+      });
+
+      attachFirebaseRoom(code, "host");
+      addLog(`🔥 Room ${code} created! Share this code with your friend.`);
       renderAll();
-
-      peer.on("open", (id) => {
-        net.roomId = id;
-        addLog(`✅ Room ready! Share ID "${id}" with your friend.`);
-        renderAll();
-      });
-
-      peer.on("connection", (conn) => {
-        bindConnection(conn, "host");
-      });
-
-      peer.on("error", (err) => {
-        addLog(`⚠️ Peer error: ${err?.type || err?.message || err}`);
-        renderAll();
-      });
     }
 
-    function joinPeerRoom() {
-      if (typeof Peer === "undefined") {
-        addLog("⚠️ PeerJS library failed to load. Check your internet connection.");
-        return;
-      }
-      const targetId = document.getElementById("joinCodeInput").value.trim().toUpperCase();
-      if (!targetId) {
-        addLog("Enter your friend's Room ID first.");
-        return;
-      }
-
-      cleanupPeer();
-      initGame(true);
-      net.mode = "peer";
-      net.role = "guest";
-      net.roomId = targetId;
-
-      const peer = new Peer();
-      net.peer = peer;
-      addLog(`🔌 Connecting to room ${targetId}...`);
-      renderAll();
-
-      peer.on("open", () => {
-        const conn = peer.connect(targetId, { reliable: true });
-        bindConnection(conn, "guest");
-      });
-
-      peer.on("error", (err) => {
-        addLog(`⚠️ Could not join room: ${err?.type || err?.message || err}`);
+    async function joinFirebaseRoom() {
+      const database = ensureFirebaseDb();
+      if (!database) {
+        addLog("⚠️ Set your FIREBASE_CONFIG credentials first.");
         renderAll();
-      });
+        return;
+      }
+
+      const code = document.getElementById("joinCodeInput").value.trim().toUpperCase();
+      if (!code) {
+        addLog("Enter a Room Code first.");
+        return;
+      }
+
+      const snap = await get(ref(database, `rooms/${code}/meta`));
+      if (!snap.exists()) {
+        addLog(`⚠️ Room "${code}" not found.`);
+        return;
+      }
+
+      const meta = snap.val();
+      initGame(true);
+      fb.mode = "firebase";
+      fb.role = "guest";
+      fb.roomId = code;
+      fb.rematchId = Number(meta.rematchId || 0);
+
+      await update(ref(database, `rooms/${code}/meta`), { guestJoined: true });
+      attachFirebaseRoom(code, "guest");
+      addLog(`✅ Joined room ${code}! Deploy your ships.`);
+      renderAll();
     }
 
     buildGridDOM("playerGrid", false);
     buildGridDOM("enemyGrid", true);
 
     document.getElementById("modeAiBtn").addEventListener("click", () => {
-      if (net.mode === "ai") return;
-      cleanupPeer();
-      net.mode = "ai";
+      if (fb.mode === "ai") return;
+      detachFirebaseListeners();
+      fb.mode = "ai";
       initGame(false);
     });
 
-    document.getElementById("modePeerBtn").addEventListener("click", () => {
-      if (net.mode === "peer") return;
-      net.mode = "peer";
+    document.getElementById("modeFbBtn").addEventListener("click", () => {
+      if (fb.mode === "firebase") return;
+      fb.mode = "firebase";
       initGame(false);
-      addLog("🌐 PeerJS mode selected. Click Host Room or enter a Room ID to join.");
+      addLog("🔥 Firebase mode selected. Click Host Room or enter a Room Code to join.");
       renderAll();
     });
 
-    document.getElementById("hostRoomBtn").addEventListener("click", hostPeerRoom);
-    document.getElementById("joinRoomBtn").addEventListener("click", joinPeerRoom);
+    document.getElementById("hostRoomBtn").addEventListener("click", hostFirebaseRoom);
+    document.getElementById("joinRoomBtn").addEventListener("click", joinFirebaseRoom);
+
+    document.getElementById("leaveRoomBtn").addEventListener("click", () => {
+      detachFirebaseListeners();
+      initGame(false);
+      addLog("Left Firebase room.");
+      renderAll();
+    });
 
     document.getElementById("copyRoomBtn").addEventListener("click", async () => {
-      if (!net.roomId) return;
+      if (!fb.roomId) return;
       try {
-        await navigator.clipboard.writeText(net.roomId);
-        addLog(`📋 Copied Room ID: ${net.roomId}`);
+        await navigator.clipboard.writeText(fb.roomId);
+        addLog(`📋 Copied Room Code: ${fb.roomId}`);
       } catch (_) {
-        addLog(`Room ID: ${net.roomId}`);
+        addLog(`Room Code: ${fb.roomId}`);
       }
     });
 
     document.getElementById("rotateBtn").addEventListener("click", () => {
-      if (net.localReady) return;
+      if (fb.localReady) return;
       game.deployHorizontal = !game.deployHorizontal;
       renderAll();
     });
 
     window.addEventListener("keydown", (e) => {
-      if (e.key.toLowerCase() === "r" && game?.phase === "deploy" && !net.localReady) {
+      if (e.key.toLowerCase() === "r" && game?.phase === "deploy" && !fb.localReady) {
         game.deployHorizontal = !game.deployHorizontal;
         renderAll();
       }
     });
 
     document.getElementById("randomFleetBtn").addEventListener("click", () => {
-      if (net.localReady) return;
+      if (fb.localReady) return;
       randomizeFleet(game.playerGrid, game.playerFleet);
       renderAll();
     });
 
-    document.getElementById("startBattleBtn").addEventListener("click", () => {
+    document.getElementById("startBattleBtn").addEventListener("click", async () => {
       if (!game.playerFleet.every((s) => s.placed)) return;
 
-      if (net.mode === "peer") {
-        if (!net.connected || net.localReady) return;
-        net.localReady = true;
-        sendPeerMessage({ type: "READY" });
-        addLog("⚓ Fleet ready! Waiting for friend...");
-        checkStartPeerBattle();
+      if (fb.mode === "firebase") {
+        if (!fb.connected || fb.localReady) return;
+        fb.localReady = true;
+        const patch = fb.role === "host" ? { hostReady: true } : { guestReady: true };
+        await update(ref(db, `rooms/${fb.roomId}/meta`), patch);
+        addLog("⚓ Fleet locked in! Waiting for friend...");
         renderAll();
         return;
       }
@@ -1957,9 +2052,21 @@
       e.target.textContent = on ? "🔊 SFX: On" : "🔇 SFX: Off";
     });
 
-    function triggerNewGame() {
-      if (net.mode === "peer" && net.connected) {
-        sendPeerMessage({ type: "REMATCH" });
+    async function triggerNewGame() {
+      if (fb.mode === "firebase" && db && fb.roomId) {
+        const nextRematch = fb.rematchId + 1;
+        fb.rematchId = nextRematch;
+        fb.handledMoves.clear();
+        fb.handledResults.clear();
+        await set(ref(db, `rooms/${fb.roomId}/moves`), null);
+        await set(ref(db, `rooms/${fb.roomId}/results`), null);
+        await update(ref(db, `rooms/${fb.roomId}/meta`), {
+          hostReady: false,
+          guestReady: false,
+          turn: "host",
+          winner: null,
+          rematchId: nextRematch
+        });
       }
       initGame(false);
     }
